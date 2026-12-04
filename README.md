@@ -1,86 +1,137 @@
-# Lead List Qualification
+# Roister — Lead List Qualification
 
-A campaign workspace for qualifying lead lists against an uploaded ICP. Built for the roister Full-Stack Engineering Intern assignment.
+A scalable, full-stack campaign workspace for qualifying B2B prospect lists against an uploaded Ideal Customer Profile (ICP) PDF. Built with TypeScript, React, Node.js/Express, PostgreSQL (Neon), and an OpenAI-compatible chat model API.
 
-## What it does
+## Pipeline Overview
 
-1. Create a campaign and upload a leads CSV and text-based ICP PDF.
-2. Stream CSV rows into PostgreSQL. Blank, malformed and duplicate email addresses receive distinct statuses; malformed CSV records are logged without discarding valid records.
-3. Generate two editable prompts from the PDF with a chat model API. Review the company and buyer-title criteria before running.
-4. Classify unique companies, then unique titles only for leads at companies that passed. Each decision records a reason.
-5. Drop public-mailbox addresses and mismatched company/email domains, then clean names.
-6. Inspect campaign progress and counts, browse/filter lead results, and export qualified rows as CSV.
-
-The interface follows the provided dashboard, create, progress, prompt, results and summary wireframe. The exact sample data has `Company Employee Count`, `Company Industry`, `Company Description`, `Company Website`, `Company Location` and `Title` fields; the importer maps these explicitly and accepts common alternate headings.
+1. **Create a Campaign** — Name a campaign and upload a leads `.csv` and text-based ICP `.pdf` via drag-and-drop.
+2. **Streamed Import & Preprocessing** — CSV rows stream directly from disk into PostgreSQL in 500-row batched transactions. Blank, malformed, and duplicate (case-normalized) emails receive distinct drop statuses; malformed CSV records are logged (up to 200 examples + exact total count) without interrupting valid rows.
+3. **Auto-Generated Editable Prompts** — Extracts text from the ICP PDF and generates independent **Company-Fit** and **Title-Fit** prompts. Both prompts can be reviewed, copied, edited, or regenerated before processing starts.
+4. **Two-Stage LLM Scoring** —
+   - **Company Fit**: Evaluates unique companies (`company_key`) using company description, industry, tags, products/services, headcount/size, revenue/funding, and location.
+   - **Title Fit**: Evaluates unique job titles (`title_key`) **only** for leads whose company passed Company Fit.
+5. **Post-Fit Data Checks & Name Cleaning** —
+   - Drops personal mailbox providers (`gmail.com`, `yahoo.com`, `outlook.com`, `icloud.com`, `protonmail.com`, etc.) unless the company domain matches the provider.
+   - Drops email/company domain mismatches while allowing subdomains and common TLD variations (e.g. `pat@acme.io` vs `acme.com`).
+   - Normalizes first names (strips honorifics like `Dr.`, `Prof.`, `Mr.`, etc. and symbols; keeps first word if a prefix/symbol was removed and multiple words remain) and company names (strips corporate suffixes and extra headlines).
+6. **Inspect, Filter & Export** — View live pipeline progress, pause/resume or reset & re-score, inspect per-lead AI reasoning, filter by Company Fit / Title Fit / Status / search query, and stream-export qualified leads as a CSV.
 
 ## Architecture
 
-```text
-React/Vite UI ── REST API (Express/TypeScript) ── PostgreSQL (Neon)
-                              │                         │
-                              └── resumable job worker ─┘
-                                      │
-                              chat model API
-```
+The React client uploads the CSV and ICP to an Express API. PostgreSQL holds campaign state, lead rows, editable prompts, and classification decisions. A worker in the same Node process reads pending decisions, calls the model, and commits each completed batch. The browser polls campaign progress and can reconnect after a refresh.
 
-- **Import:** `csv-parse` streams records from a temporary upload; writes are batched into PostgreSQL in one transaction. Original row fields are retained in `jsonb`, with source column order stored separately for export. PDF text is extracted server-side; scanned PDFs without text receive an explicit error.
-- **Processing:** status fields and decision tables act as durable checkpoints. The worker handles 20 unique companies or titles per model request, caches decisions by campaign, and commits each batch before moving to the next stage. Repeated leads from the same company or title reuse the decision. A database advisory lock prevents two server processes from handling the same campaign simultaneously. Stopped or interrupted jobs resume from the saved stage; a failed model request never silently marks a lead qualified.
-- **Large lists:** CSV ingestion uses a stream instead of holding the upload in memory. The UI loads 50 leads per page. Export queries qualified rows in keyset pages of 250 and respects HTTP backpressure. Database indexes support campaign and status lookups. The worker deliberately limits model batch size to avoid oversized requests. A 30,000-row list with many unique companies may still take time and incur model API charges; throughput depends on the chosen provider's rate limits.
-- **Traceability:** every lead has exactly one status. The summary counts preprocessing failures, company and title decisions, post-fit drops and final leads. Up to 200 malformed-record examples are retained; the total parse-error count is stored separately.
+### Handling Large Datasets (30,000+ Leads)
+
+- **Streaming CSV Ingestion (`server/import.ts`)**: Uses `csv-parse` over a file stream instead of loading multi-megabyte CSVs into memory, inserting 500 rows per batch in a single ACID transaction.
+- **Deduplicated LLM Scoring (`server/worker.ts`)**: Companies are hashed by firmographics (`company_key`) and job titles are normalized (`title_key`). Repeated contacts at the same company or sharing the same job title are scored **once** per campaign and persisted in `company_decisions` and `title_decisions`.
+- **Bounded Parallelism & Auto-Bisection (`server/llm.ts`, `server/worker.ts`)**: Uses compact numeric batch keys (`"1".."N"`), configurable concurrent LLM waves (`LLM_CONCURRENCY`, default `3`), and automatic batch bisection if an LLM batch fails validation.
+- **Resumable Checkpoints & Advisory Locks**: Every batch commits directly to PostgreSQL. PostgreSQL session advisory locks (`pg_try_advisory_lock`) prevent duplicate workers on the same campaign. Interrupted or paused jobs resume from the last committed batch (`recoverJobs()` on boot).
+- **Keyset-Paginated Streaming Export (`server/index.ts`)**: Exports qualified rows in keyset pages of 250 (`WHERE id > $lastId`) with HTTP `drain` backpressure handling and CSV formula-injection escaping.
 
 ## Requirements
 
-- Node.js 22+
-- PostgreSQL 14+ (use a direct Neon connection for the session advisory locks)
-- An OpenAI-compatible chat completions API key and model
+- **Node.js 22+**
+- **PostgreSQL 14+** (Neon PostgreSQL or local Postgres)
+- **OpenAI-compatible Chat API key** (`LLM_API_KEY`, e.g., OpenAI, Gemini OpenAI-compatible endpoint, OpenRouter, Groq)
 
-## Local setup
+## Local Setup
+
+### 1. Clone and install dependencies
 
 ```bash
+git clone https://github.com/Jatin2567/roister-lead-qualification.git
+cd roister-lead-qualification
 npm ci
-cp .env.example .env
-# Fill DATABASE_URL, LLM_API_KEY, LLM_MODEL and optionally LLM_BASE_URL in .env.
-# Create the database specified by DATABASE_URL before starting.
+```
+
+### 2. Configure environment variables
+
+Copy `.env.example` to `.env`:
+
+- **macOS / Linux:**
+  ```bash
+  cp .env.example .env
+  ```
+- **Windows PowerShell:**
+  ```powershell
+  Copy-Item .env.example .env
+  ```
+
+Fill in `.env`:
+
+```env
+DATABASE_URL=postgresql://postgres:postgres@localhost:5432/leadlist
+LLM_API_KEY=your_api_key_here
+LLM_BASE_URL=https://generativelanguage.googleapis.com/v1beta/openai
+LLM_MODEL=gemini-3.1-flash-lite
+LLM_CONCURRENCY=3
+PORT=3000
+MAX_UPLOAD_MB=100
+APP_ACCESS_TOKEN=
+```
+
+> If you don't have a local PostgreSQL server installed, you can spin one up with Docker:
+> ```bash
+> docker run --name leadlist-pg -e POSTGRES_PASSWORD=postgres -e POSTGRES_DB=leadlist -p 5432:5432 -d postgres:16
+> ```
+
+### 3. Run in development
+
+```bash
 npm run dev
 ```
 
-On Windows PowerShell use `Copy-Item .env.example .env`. Open `http://localhost:5173`. The server starts on port 3000. The schema is created automatically on startup. `npm run test` exercises the email, domain and name rules; `npm run check` typechecks both applications; `npm run build` builds the production UI and server.
+- Frontend (Vite): `http://localhost:5173`
+- Backend API (Express): `http://localhost:3000`
+- Database tables and indexes are created automatically on startup (`server/schema.sql`).
 
-If the model API is unavailable during upload, the CSV and ICP remain saved. Use **Regenerate from ICP** on the Prompts tab when the API is configured. Processing is blocked until both prompts exist.
+### 4. Verify tests, typechecks, and production build
 
-## Production deployment
+```bash
+npm run check
+npm test
+npm run build
+npm start
+```
 
-1. Create a Neon PostgreSQL database and obtain a connection string.
-2. Configure a Node web service with build command `npm ci && npm run build`, start command `npm start`, Node 22+, and environment variables from `.env.example`. Set `DATABASE_URL`, `LLM_API_KEY`, and `LLM_MODEL` as secrets. Bind the public service to the provider's `PORT` environment variable.
-3. The Express server serves the built React UI and API from the same origin. Confirm `/api/health` returns `{ "ok": true }` and run an end-to-end CSV/PDF import on the public URL.
-4. Keep the service and database active throughout evaluation. For a private installation, set `APP_ACCESS_TOKEN` and enter that value in the UI Settings panel. For an evaluator demo, share the optional workspace token privately and set a provider budget limit; never expose the LLM key in the browser or repository.
+## Acceptance run
 
-`Dockerfile` is supplied for a container host. The service needs a persistent database but no persistent local disk: upload files are processed immediately and deleted from the temp directory.
+Using the supplied market-research CSV and ICP, the integration run imported 337 records. Preprocessing retained 210, with 114 blank addresses, 6 malformed addresses, and 7 duplicate addresses. The harness checks that the summary and exported CSV agree.
 
-## API outline
+A second local run on PostgreSQL imported, qualified, and exported 30,000 synthetic leads in 23.7 seconds. All rows shared a company and title, so the worker made two scoring requests. Both runs used a controlled model endpoint. Real campaign duration also depends on the number of distinct companies and titles, provider latency, and rate limits.
 
-| Endpoint | Purpose |
+To reproduce the run, build the application, point `TEST_DATABASE_URL` at a disposable local PostgreSQL database, and run:
+
+```sh
+node scripts/acceptance.mjs path/to/roister_market_research_mixed.csv path/to/Roister_ICP_v5_market_research_segment.pdf
+```
+
+## Production Deployment
+
+Because the app handles large CSV uploads (up to `MAX_UPLOAD_MB`, e.g. 100 MB) and runs a durable background batch worker, deploy it as a **Node.js web service** (e.g., Render, Railway, or Fly.io) connected to **Neon PostgreSQL**:
+
+1. Create a **Neon PostgreSQL** project and copy the direct connection string (`DATABASE_URL`).
+2. Create a Node.js web service (or Docker service using the included `Dockerfile`) with:
+   - **Build Command:** `npm ci && npm run build`
+   - **Start Command:** `npm start`
+   - **Environment Variables:** `DATABASE_URL`, `LLM_API_KEY`, `LLM_BASE_URL`, `LLM_MODEL`, `LLM_CONCURRENCY=3`, `NODE_ENV=production`
+3. Verify `/api/health` returns `{ "ok": true, "db": true, "llmConfigured": true }`.
+
+## API Reference
+
+| Method & Endpoint | Purpose |
 | --- | --- |
-| `POST /api/campaigns` | Create a campaign |
-| `POST /api/campaigns/:id/upload` | Upload `csv` and `icp` multipart fields, import, generate prompts |
-| `POST /api/campaigns/:id/generate-prompts` | Retry generation from the stored ICP |
-| `PATCH /api/campaigns/:id/prompts` | Save edited prompts before processing |
-| `POST /api/campaigns/:id/run` | Start or resume |
-| `POST /api/campaigns/:id/stop` | Pause after the current batch |
-| `GET /api/campaigns/:id` | Campaign state and summary |
-| `GET /api/campaigns/:id/leads?status=qualified&page=1` | Paginated results |
-| `GET /api/campaigns/:id/errors` | First 200 malformed CSV records |
-| `GET /api/campaigns/:id/export` | Export final qualified list |
-
-## Data rules and assumptions
-
-- Emails are normalized to lowercase for duplicate checks. The first valid occurrence is retained.
-- Personal mailbox providers listed in the assignment are removed unless the company domain is that provider itself.
-- Exact domains, company subdomains, and a limited set of common TLD variations are treated as matches. Ambiguous or missing company domains are dropped, rather than guessed from a company name.
-- Name normalization follows the assignment examples; exported rows keep the input columns and replace `First Name`, `Company Name`, `Company Name for Emails`, and `Organization` where present. Company/title fit and reasons are appended.
-- Model responses are validated for a decision for every submitted key. Invalid, incomplete, or failed responses put the campaign in a recoverable error state. Results depend on the supplied ICP, edited prompts and model; there is no hard-coded fit list or fabricated success rate.
-- An HTTP-only cookie scopes campaigns, lists, and exports to the browser that created them. A public evaluation instance should have a model budget limit or a shared evaluator token. HTTPS is required for the production cookie.
-
-## Known constraints
-
-The current worker runs inside one Node web-service process. A service that scales to zero cannot process while sleeping, and multiple concurrent campaigns share the process and model quota. A dedicated job queue/worker would be the next production step. Text extraction requires a selectable-text ICP PDF; OCR is outside the assignment scope. The importer stores up to 100 MB per file by default (`MAX_UPLOAD_MB`).
+| `GET /api/health` | Database, LLM readiness, and workspace auth status |
+| `GET /api/campaigns` | List campaigns in the current browser workspace |
+| `POST /api/campaigns` | Create a new campaign |
+| `DELETE /api/campaigns/:id` | Delete an inactive campaign |
+| `POST /api/campaigns/:id/upload` | Upload `csv` + `icp` PDF, stream import, and generate prompts |
+| `POST /api/campaigns/:id/generate-prompts` | Regenerate prompts from stored ICP text |
+| `PATCH /api/campaigns/:id/prompts` | Save edited Company-Fit and Title-Fit prompts |
+| `POST /api/campaigns/:id/run` | Start or resume processing |
+| `POST /api/campaigns/:id/stop` | Request graceful pause after current batch |
+| `POST /api/campaigns/:id/reset` | Reset campaign back to `ready` to re-edit prompts and re-run |
+| `GET /api/campaigns/:id` | Campaign details and reconciliation summary |
+| `GET /api/campaigns/:id/leads` | Filterable, searchable, paginated lead results (50/page) |
+| `GET /api/campaigns/:id/errors` | First 200 skipped malformed CSV rows |
+| `GET /api/campaigns/:id/export` | Keyset-streamed CSV export of final qualified leads |
