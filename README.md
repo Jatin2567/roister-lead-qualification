@@ -100,6 +100,8 @@ Using the supplied market-research CSV and ICP, the integration run imported 337
 
 A second local run on PostgreSQL imported, qualified, and exported 30,000 synthetic leads in 23.7 seconds. All rows shared a company and title, so the worker made two scoring requests. Both runs used a controlled model endpoint. Real campaign duration also depends on the number of distinct companies and titles, provider latency, and rate limits.
 
+A separate live provider smoke request succeeded against Gemini 3.1 Flash-Lite. Browser smoke checks using API fixtures verified the campaign list, campaign creation form, and a 390-pixel viewport with no horizontal overflow or JavaScript page errors. Full deployed workflow verification requires the hosted service.
+
 To reproduce the run, build the application, point `TEST_DATABASE_URL` at a disposable local PostgreSQL database, and run:
 
 ```sh
