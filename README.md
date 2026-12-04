@@ -117,6 +117,23 @@ Because the app handles large CSV uploads (up to `MAX_UPLOAD_MB`, e.g. 100 MB) a
    - **Environment Variables:** `DATABASE_URL`, `LLM_API_KEY`, `LLM_BASE_URL`, `LLM_MODEL`, `LLM_CONCURRENCY=3`, `NODE_ENV=production`
 3. Verify `/api/health` returns `{ "ok": true, "db": true, "llmConfigured": true }`.
 
+### Model provider configuration
+
+Use all three settings from the same provider. Keep the key in the private environment file or hosting service environment settings.
+
+| Provider | LLM_BASE_URL | LLM_MODEL | LLM_API_KEY |
+| --- | --- | --- | --- |
+| Google AI Studio | https://generativelanguage.googleapis.com/v1beta/openai | gemini-3.1-flash-lite | Gemini API key |
+| OpenAI | https://api.openai.com/v1 | gpt-4o-mini | OpenAI API key |
+
+The checked-in environment example uses OpenAI. The Render Blueprint uses Gemini. Change both the base URL and model when switching providers.
+
+### Render Blueprint
+
+The included `render.yaml` deploys the Docker image as a free web service. Open https://dashboard.render.com/blueprint/new?repo=https://github.com/Jatin2567/roister-lead-qualification after publishing the source. Supply the private Neon direct connection string and the model key when prompted.
+
+Use the live service URL from Render for submission. Free services can suspend after inactivity, so allow for a cold start during evaluation. PostgreSQL stores completed imports and worker checkpoints. A restart during an unfinished upload requires uploading the files again.
+
 ## API Reference
 
 | Method & Endpoint | Purpose |

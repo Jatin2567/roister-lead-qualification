@@ -1,0 +1,22 @@
+services:
+  - type: web
+    name: roister-lead-qualification-jatin
+    runtime: docker
+    plan: free
+    region: ohio
+    branch: main
+    dockerfilePath: ./Dockerfile
+    healthCheckPath: /api/health
+    envVars:
+      - key: DATABASE_URL
+        sync: false
+      - key: LLM_API_KEY
+        sync: false
+      - key: LLM_BASE_URL
+        value: https://generativelanguage.googleapis.com/v1beta/openai
+      - key: LLM_MODEL
+        value: gemini-3.1-flash-lite
+      - key: LLM_CONCURRENCY
+        value: "2"
+      - key: NODE_ENV
+        value: production
