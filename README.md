@@ -100,7 +100,9 @@ Using the supplied market-research CSV and ICP, the integration run imported 337
 
 A second local run on PostgreSQL imported, qualified, and exported 30,000 synthetic leads in 23.7 seconds. All rows shared a company and title, so the worker made two scoring requests. Both runs used a controlled model endpoint. Real campaign duration also depends on the number of distinct companies and titles, provider latency, and rate limits.
 
-A separate live provider smoke request succeeded against Gemini 3.1 Flash-Lite. Browser smoke checks using API fixtures verified the campaign list, campaign creation form, and a 390-pixel viewport with no horizontal overflow or JavaScript page errors. Full deployed workflow verification requires the hosted service.
+A repeat 30,000-row controlled run completed in 8.0 seconds. Separate local end-to-end runs used the real Gemini 3.1 Flash-Lite API and isolated PostgreSQL databases. An out-of-profile lead was rejected at company fit. A matching North American market-research firm with 75 employees and a Chief Marketing Officer passed company fit and title fit, and its cleaned contact appeared in the downloaded CSV. The matching run recovered from one provider transport timeout through the retry path. To accommodate the execution environment, these live runs forwarded HTTP requests through a temporary local transport relay.
+
+Model responses are limited to 4,096 output tokens, and prompt generation requests concise qualification prompts. Browser smoke checks using API fixtures verified the campaign list, campaign creation form, and a 390-pixel viewport with no horizontal overflow or JavaScript page errors. Neon connectivity and its five application tables were checked independently through the Neon connector. Full deployed workflow verification requires the hosted service.
 
 To reproduce the run, build the application, point `TEST_DATABASE_URL` at a disposable local PostgreSQL database, and run:
 

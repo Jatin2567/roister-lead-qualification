@@ -33,6 +33,7 @@ export async function askJSON(system: string, user: string): Promise<any> {
       const payload: Record<string, unknown> = {
         model,
         temperature: 0,
+        max_tokens: 4096,
         messages: [
           { role: 'system', content: system },
           { role: 'user', content: user },
@@ -91,6 +92,7 @@ export async function askJSON(system: string, user: string): Promise<any> {
 export async function generatePrompts(icp: string) {
   const systemPrompt = [
     'You write precise, well-structured lead-qualification prompts.',
+    'Keep each generated prompt under 400 words while retaining all explicit qualification criteria.',
     'Return ONLY JSON with string keys "company_prompt" and "title_prompt".',
     'Preserve explicit segment, industry, niche, firmographic, headcount, geographic, positive, negative, and disqualifying criteria from the ICP.',
     'Use the detailed Segment section as the active qualification target; other segments in the organization overview are context.',
