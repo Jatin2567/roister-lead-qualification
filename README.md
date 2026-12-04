@@ -104,6 +104,8 @@ A repeat 30,000-row controlled run completed in 8.0 seconds. Separate local end-
 
 Model responses are limited to 4,096 output tokens, and prompt generation requests concise qualification prompts. Browser smoke checks using API fixtures verified the campaign list, campaign creation form, and a 390-pixel viewport with no horizontal overflow or JavaScript page errors. Neon connectivity and its five application tables were checked independently through the Neon connector. Full deployed workflow verification requires the hosted service.
 
+The acceptance harness also processes 120 distinct companies, terminates the application after 60 company decisions have committed, and restarts it. The job completes automatically and the harness verifies that committed company decisions were never requested again. Pause/resume is exercised separately on the supplied CSV. In-flight requests can be repeated after an interruption, while committed decisions are reused.
+
 To reproduce the run, build the application, point `TEST_DATABASE_URL` at a disposable local PostgreSQL database, and run:
 
 ```sh
