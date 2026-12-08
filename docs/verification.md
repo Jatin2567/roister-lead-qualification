@@ -50,9 +50,13 @@ Local verification for this update passed:
 - Controlled 503, 401, 429 and malformed HTTP-200 responses: safe public diagnostics, bounded retries, retained imports and persistent prompt errors; successful prompt retry cleared the saved failure and restored readiness.
 - Restart after 60 committed company decisions: automatic recovery completed without requesting those decisions again.
 - Personal-key encryption, workspace isolation, persistence, tampered-owner rejection and removal.
-- 30,000 synthetic repeated-company/title rows imported, qualified and exported in 13.7 seconds with two scoring requests in the latest run. The model endpoint was controlled locally.
+- 30,000 synthetic repeated-company/title rows imported, qualified and exported in 16.6 seconds with two scoring requests in the latest run. The model endpoint was controlled locally.
 
-Publication and public visual/end-to-end verification of this new release are pending. The hosted runs above apply specifically to commit 2939a1a. The browser could not connect to the local preview, so no visual pass is claimed for this update yet.
+Public audit of e102269 (Render deploy dep-dcc4ac59fdbs739dcnu0, live 17:58:32 UTC / 23:28:32 IST) confirmed the redesigned Settings, personal-provider metadata, keyboard Escape dismissal with focus restoration, and no document overflow at an actual 390 CSS-pixel viewport. A new anonymous readiness request returned HTTP 200 with providerReady=true. Upload and campaign-detail layouts were inspected on the public URL.
+
+The three-row public fixture initially received unusable generated prompts. The saved error and direct retry worked without re-uploading. Qualification then produced zero qualified leads instead of the expected two: the title audit said company segment and department were missing, although company fit had already passed. This audit is a failed semantic check, not a passing end-to-end result.
+
+A follow-up fix validates prompt field types and lengths inside the existing bounded retry loop. Generated prompts explicitly preserve listed primary/secondary roles and unknown buying signals. Title scoring now states that company checks have already passed and uses only title data. A controlled wrong-schema HTTP-200 response recovered automatically in the integration harness. Public end-to-end verification of this follow-up is pending publication.
 
 ## Release verification steps
 

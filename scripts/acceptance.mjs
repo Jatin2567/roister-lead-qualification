@@ -18,6 +18,8 @@ const pdf=await readFile(pdfPath);
 let modelCalls=0;
 let failureStatus=0;
 let failedRequests=0;
+let malformedPromptReplies=0;
+let recoveredPromptRequests=0;
 const companyRequests=[];
 const model=createServer(async(req,res)=>{
   let body=''; for await(const bytes of req)body+=bytes;
@@ -33,6 +35,13 @@ const model=createServer(async(req,res)=>{
   let reply;
   if(system.startsWith('You write')) {
     assert.match(user,/Market Research/i);
+    recoveredPromptRequests++;
+    if(malformedPromptReplies>0){
+      malformedPromptReplies--;
+      res.setHeader('content-type','application/json');
+      res.end(JSON.stringify({choices:[{message:{content:JSON.stringify({company_prompt:{text:'wrong type'},title_prompt:'too short'})}}]}));
+      return;
+    }
     reply={company_prompt:'Classify each company against the active market research segment using explicit company facts.',title_prompt:'Classify each title against the primary and secondary buyer roles from this campaign profile.'};
   } else {
     const inputs=JSON.parse(user.split('Classify these independent records:\n').at(-1));
@@ -151,6 +160,12 @@ try{
  const supplied=await run('Provided sample – acceptance',original,{pause:true,expected:[337,210,114,6,7]});
  console.log('Provided CSV: 337 parsed, 210 after preprocessing. Summary and CSV export reconcile.');
  const header='Email,First Name,Title,Company Name,Company Website\n';
+ const promptCallsBefore=recoveredPromptRequests;
+ malformedPromptReplies=1;
+ const schemaRecovery=await run('Malformed prompt response recovery',header+'a@acme.com,Jane,Director,Acme Inc,acme.com',{expected:[1,1,0,0,0]});
+ assert.equal(recoveredPromptRequests-promptCallsBefore,2,'A malformed prompt schema should retry within the existing bounded request loop');
+ assert.equal(schemaRecovery.s.qualified,1);
+ console.log('PASS: an HTTP-200 prompt response with invalid field types is retried automatically; the same campaign completes.');
  const fixture=header+['a@acme.io,Dr. Mary Ann,Director,Acme Inc,acme.com','b@gmail.com,Bee,Director,Acme Inc,acme.com','c@other.com,Lee,Director,Acme Inc,acme.com','d@acme.com,D,Analyst,Acme Inc,acme.com','e@outside.com,E,Director,Outside Ltd,outside.com','wrong,width','f@acme.com,F,Director,Acme Inc,acme.com'].join('\n');
  const mixed=await run('Edge cases',fixture,{expected:[6,6,0,0,0],parseErrors:1});
  assert.deepEqual([mixed.s.companyNoFit,mixed.s.titleNoFit,mixed.s.personalEmail,mixed.s.domainMismatch,mixed.s.qualified],[1,1,1,1,2]);
