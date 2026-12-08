@@ -65,6 +65,8 @@ export type ImportErrorRow = {
 };
 
 export type HealthStatus = {
+  providerReady: boolean;
+  provider: { ok: boolean; code: string; message: string; checkedAt: string | null };
   ok: boolean;
   db: boolean;
   llmConfigured: boolean;

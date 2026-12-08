@@ -1,6 +1,7 @@
 // Integration harness. The model stub lives only in this process.
 import { spawn } from 'node:child_process';
 import { once } from 'node:events';
+import { randomBytes } from 'node:crypto';
 import pg from 'pg';
 import { createServer } from 'node:http';
 import { readFile } from 'node:fs/promises';
@@ -15,10 +16,18 @@ if(!['localhost','127.0.0.1'].includes(db.hostname))throw Error('Use a local tes
 const original=await readFile(csvPath);
 const pdf=await readFile(pdfPath);
 let modelCalls=0;
+let failureStatus=0;
+let failedRequests=0;
 const companyRequests=[];
 const model=createServer(async(req,res)=>{
   let body=''; for await(const bytes of req)body+=bytes;
   const {messages}=JSON.parse(body);
+  if(failureStatus){
+    failedRequests++;
+    res.statusCode=failureStatus;
+    res.end(JSON.stringify({error:{message:'private upstream diagnostic'}}));
+    return;
+  }
   const [system,user]=messages.map(m=>m.content);
   let reply;
   if(system.startsWith('You write')) {
@@ -37,9 +46,10 @@ const model=createServer(async(req,res)=>{
 });
 await new Promise(resolve=>model.listen(0,'127.0.0.1',resolve));
 const port=process.env.TEST_APP_PORT||'45823';
+const encryptionKey=randomBytes(32).toString('base64');
 const base='http://127.0.0.1:'+port;
 function startApp(){
- const processHandle=spawn(process.execPath,['dist-server/index.js'],{env:{...process.env,NODE_ENV:'test',DATABASE_URL:db.href,PORT:port,APP_ACCESS_TOKEN:'',LLM_BASE_URL:'http://127.0.0.1:'+model.address().port,LLM_API_KEY:'test-only',LLM_MODEL:'fixture'},stdio:['ignore','pipe','pipe']});
+ const processHandle=spawn(process.execPath,['dist-server/index.js'],{env:{...process.env,NODE_ENV:'test',PROVIDER_ENCRYPTION_KEY:encryptionKey,DATABASE_URL:db.href,PORT:port,APP_ACCESS_TOKEN:'',LLM_BASE_URL:'http://127.0.0.1:'+model.address().port,LLM_API_KEY:'test-only',LLM_MODEL:'fixture'},stdio:['ignore','pipe','pipe']});
  processHandle.stdout.on('data',b=>logs+=b);processHandle.stderr.on('data',b=>logs+=b);
  return processHandle;
 }
@@ -102,6 +112,41 @@ async function run(name,data,{pause=false,recover=false,expected,parseErrors=0}=
 }
 try{
  await waitFor(async()=>{if(app.exitCode!==null)throw Error(logs);try{return (await fetch(base+'/api/health')).ok;}catch{return false;}});
+ const personalKey='gsk_test-personal-key';
+ assert.equal((await api('/provider')).configured,false);
+ const saved=await api('/provider',{method:'PUT',headers:{'Content-Type':'application/json'},body:JSON.stringify({provider:'groq',model:'openai/gpt-oss-20b',apiKey:personalKey})});
+ assert.equal(saved.configured,true);
+ assert.equal(JSON.stringify(saved).includes(personalKey),false);
+ const otherBrowser=await fetch(base+'/api/provider');
+ assert.equal((await otherBrowser.json()).configured,false);
+ const storage=new pg.Client({connectionString:db.href});
+ await storage.connect();
+ try{
+   const {rows}=await storage.query('SELECT owner_hash, encrypted_key FROM provider_credentials');
+   assert.equal(rows.length,1);
+   assert.ok(rows[0].encrypted_key.startsWith('v1.'));
+   assert.equal(rows[0].encrypted_key.includes(personalKey),false);
+   process.env.DATABASE_URL=db.href;
+   process.env.PROVIDER_ENCRYPTION_KEY=encryptionKey;
+   const credentials=await import('../dist-server/provider-credentials.js');
+   const database=await import('../dist-server/db.js');
+   try{
+     const resolved=await credentials.getWorkspaceProvider(rows[0].owner_hash);
+     assert.equal(resolved.apiKey,personalKey);
+     assert.equal(resolved.baseUrl,'https://api.groq.com/openai/v1');
+     await storage.query("INSERT INTO provider_credentials(owner_hash,provider,model,encrypted_key) SELECT 'tampered-workspace',provider,model,encrypted_key FROM provider_credentials WHERE owner_hash=$1",[rows[0].owner_hash]);
+     await assert.rejects(credentials.getWorkspaceProvider('tampered-workspace'),/could not be opened/);
+     await storage.query("DELETE FROM provider_credentials WHERE owner_hash='tampered-workspace'");
+   }finally{await database.pool.end();}
+
+ }finally{await storage.end();}
+ const stopped=once(app,'exit');app.kill();await stopped;
+ app=startApp();
+ await waitFor(async()=>{if(app.exitCode!==null)throw Error(logs);try{return(await fetch(base+'/api/health')).ok;}catch{return false;}});
+ assert.equal((await api('/provider')).configured,true);
+ await api('/provider',{method:'DELETE'});
+ assert.equal((await api('/provider')).configured,false);
+ console.log('PASS: personal provider keys are encrypted, excluded from responses, isolated between browser workspaces, retained across restart, and removable without changing the shared provider.');
  const supplied=await run('Provided sample – acceptance',original,{pause:true,expected:[337,210,114,6,7]});
  console.log('Provided CSV: 337 parsed, 210 after preprocessing. Summary and CSV export reconcile.');
  const header='Email,First Name,Title,Company Name,Company Website\n';
@@ -109,6 +154,32 @@ try{
  const mixed=await run('Edge cases',fixture,{expected:[6,6,0,0,0],parseErrors:1});
  assert.deepEqual([mixed.s.companyNoFit,mixed.s.titleNoFit,mixed.s.personalEmail,mixed.s.domainMismatch,mixed.s.qualified],[1,1,1,1,2]);
  assert.equal(mixed.out[0]['First Name'],'Mary');assert.equal(mixed.out[0]['Company Name'],'Acme');
+ for(const status of [503,401]){
+   const c=await api('/campaigns',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({name:'Provider recovery '+status})});
+   const path='/campaigns/'+c.id;
+   const form=new FormData();
+   form.append('csv',new Blob([header+'a@acme.com,Jane,Director,Acme Inc,acme.com']),'retry.csv');
+   form.append('icp',new Blob([pdf]),'profile.pdf');
+   failureStatus=status;failedRequests=0;
+   const imported=await api(path+'/upload',{method:'POST',body:form});
+   assert.equal(imported.summary.imported,1);
+   assert.match(imported.promptError,status===503?/temporarily unavailable/:/rejected access/);
+   assert.equal(imported.promptError.includes('private upstream diagnostic'),false);
+   assert.equal(failedRequests,status===503?4:1);
+   const unhealthy=await api('/health');
+   assert.equal(unhealthy.ok,true);
+   assert.equal(unhealthy.providerReady,false);
+   assert.equal(unhealthy.provider.code,status===503?'provider_unavailable':'access_denied');
+   assert.equal((await api(path)).stage,'ready');
+   failureStatus=0;
+   await api(path+'/generate-prompts',{method:'POST'});
+   assert.equal((await api('/health')).providerReady,true);
+   await api(path+'/run',{method:'POST'});
+   const recovered=await waitFor(async()=>{const d=await api(path);if(d.stage==='failed')throw Error(d.error);return d.stage==='complete'&&d;});
+   assert.equal(recovered.summary.imported,1);
+   assert.equal(recovered.summary.qualified,1);
+ }
+ console.log('PASS: provider 503 retries are bounded, 401 fails immediately, health reports the failure, and prompt regeneration plus scoring recover without re-uploading.');
  const recoveryCsv=header+Array.from({length:120},(_,i)=>'person@recovery'+i+'.example,June,Director,Recovery '+i+' Inc,recovery'+i+'.example').join('\n');
  await run('Restart recovery',recoveryCsv,{recover:true,expected:[120,120,0,0,0]});
  const n=Number(process.env.TEST_LOAD_ROWS||0);

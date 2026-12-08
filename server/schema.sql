@@ -37,3 +37,11 @@ CREATE TABLE IF NOT EXISTS title_decisions (
 ALTER TABLE campaigns ADD COLUMN IF NOT EXISTS owner_hash text;
 ALTER TABLE campaigns ADD COLUMN IF NOT EXISTS csv_filename text;
 CREATE INDEX IF NOT EXISTS campaigns_owner_idx ON campaigns(owner_hash,created_at DESC);
+
+CREATE TABLE IF NOT EXISTS provider_credentials (
+  owner_hash text PRIMARY KEY,
+  provider text NOT NULL,
+  model text NOT NULL,
+  encrypted_key text NOT NULL,
+  updated_at timestamptz NOT NULL DEFAULT now()
+);

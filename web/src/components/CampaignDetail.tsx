@@ -234,7 +234,7 @@ export function CampaignDetail({
                 )
               }
             >
-              Resume Processing →
+              Retry / Resume Processing →
             </button>
           )}
           {detail.stage === 'complete' && (
@@ -260,6 +260,12 @@ export function CampaignDetail({
           </button>
         ))}
       </nav>
+
+      {detail.stage === 'ready' && (!detail.company_prompt || !detail.title_prompt) && (
+        <div className="alert error inline-alert" role="alert">
+          Files are saved, but AI prompts are unavailable. Open Prompts and use Regenerate from ICP to retry without uploading again. Check provider status in Settings for the failure reason.
+        </div>
+      )}
 
       {detail.error && (
         <div className="alert error inline-alert">

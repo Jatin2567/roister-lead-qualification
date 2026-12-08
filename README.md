@@ -62,9 +62,9 @@ Fill in `.env`:
 ```env
 DATABASE_URL=postgresql://postgres:postgres@localhost:5432/leadlist
 LLM_API_KEY=your_api_key_here
-LLM_BASE_URL=https://generativelanguage.googleapis.com/v1beta/openai
-LLM_MODEL=gemini-3.1-flash-lite
-LLM_CONCURRENCY=3
+LLM_BASE_URL=https://api.groq.com/openai/v1
+LLM_MODEL=openai/gpt-oss-20b
+LLM_CONCURRENCY=1
 PORT=3000
 MAX_UPLOAD_MB=100
 APP_ACCESS_TOKEN=
@@ -129,10 +129,11 @@ Use all three settings from the same provider. Keep the key in the private envir
 
 | Provider | LLM_BASE_URL | LLM_MODEL | LLM_API_KEY |
 | --- | --- | --- | --- |
+| Groq | https://api.groq.com/openai/v1 | openai/gpt-oss-20b | Groq API key |
 | Google AI Studio | https://generativelanguage.googleapis.com/v1beta/openai | gemini-3.1-flash-lite | Gemini API key |
 | OpenAI | https://api.openai.com/v1 | gpt-4o-mini | OpenAI API key |
 
-The checked-in environment example uses OpenAI. The Render Blueprint uses Gemini. Change both the base URL and model when switching providers.
+The checked-in environment example and Render Blueprint use Groq. Change both the base URL and model when switching providers.
 
 ### Render Blueprint
 
@@ -140,11 +141,38 @@ The included `render.yaml` deploys the Docker image as a free web service. Open 
 
 Use the live service URL from Render for submission. Free services can suspend after inactivity, so allow for a cold start during evaluation. PostgreSQL stores completed imports and worker checkpoints. A restart during an unfinished upload requires uploading the files again.
 
+## Provider readiness and recovery
+
+The application checks the deployed model with a small real request when the workspace opens or a user checks Settings. A configured key alone is labelled unverified until a request succeeds. Failed checks appear in the workspace and Settings with a timestamp and a retry control.
+
+- GET /api/health reports database liveness and the latest cached provider result through providerReady and provider. Its ok field reports application/database health.
+- GET /api/provider-health performs a real model check with an eight-second deadline. Successful checks are cached for 60 seconds, failures for 15 seconds, and concurrent checks share one request.
+- Access errors, missing models, quota/billing limits, upstream outages, and connection failures have separate public diagnostics. Provider response bodies and credentials are excluded from those diagnostics.
+- Temporary failures use bounded exponential backoff and respect Retry-After. A requested wait above 30 seconds returns control for a later retry. Access/model errors fail immediately. Imported files stay in PostgreSQL when prompt generation fails. Regenerate from ICP retries prompt generation against the saved inputs. Retry / Resume Processing uses completed batch checkpoints.
+
+Before submitting a deployed version, record its commit, model, verification time, and a small public-URL run. Upload a CSV and ICP, verify generated prompts, process until Completed, download the qualified CSV, and reconcile its row count with the summary. Document provider limits and any unsuccessful steps. A passing liveness endpoint alone leaves provider verification pending.
+
+The acceptance harness simulates upstream 503 and 401 responses, verifies bounded retries and accurate health status, then restores the provider and completes the same imported campaigns without re-uploading.
+
+### Personal provider keys
+
+Settings includes Use my own API key for Groq, Gemini, and OpenAI. Enter a provider, model ID, and key, save it, then check provider availability. Retry prompt generation or resume the existing campaign after the provider becomes available.
+
+Each browser workspace has an independent credential record. Keys are encrypted using AES-256-GCM with a random nonce and the workspace owner as authenticated data. API responses contain only the provider, model, and configured status. The worker resolves the campaign owner's current provider at each scoring wave. Completed decisions are retained when switching providers.
+
+Set PROVIDER_ENCRYPTION_KEY to a securely generated 32-byte base64 value in the server environment and keep it stable across deployments. Generate it once using Node's crypto.randomBytes(32).toString('base64'). Changing it makes existing personal keys unreadable until users re-enter them. Personal key storage requires this setting, while the shared provider continues to work without it. Use shared provider removes that workspace's saved credential.
+
+Provider quotas still apply to personal keys. Batch sizes are configurable through LLM_COMPANY_BATCH_SIZE and LLM_TITLE_BATCH_SIZE. The Groq deployment uses one request per campaign wave with batches of eight companies and twenty titles to accommodate its token limits. Higher-quota deployments can increase these settings within the supported limits.
+
 ## API Reference
 
 | Method & Endpoint | Purpose |
 | --- | --- |
-| `GET /api/health` | Database, LLM readiness, and workspace auth status |
+| GET /api/health | Database liveness and cached shared-provider status |
+| GET /api/provider-health | Probe the current workspace provider |
+| GET /api/provider | Personal provider metadata with no key |
+| PUT /api/provider | Save an encrypted personal provider key |
+| DELETE /api/provider | Return the workspace to the shared provider |
 | `GET /api/campaigns` | List campaigns in the current browser workspace |
 | `POST /api/campaigns` | Create a new campaign |
 | `DELETE /api/campaigns/:id` | Delete an inactive campaign |

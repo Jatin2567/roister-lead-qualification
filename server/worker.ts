@@ -1,5 +1,7 @@
 import { pool } from './db.js';
 import { classify } from './llm.js';
+import { getWorkspaceProvider } from './provider-credentials.js';
+import type { ProviderConfig } from './provider.js';
 import { cleanCompanyName, cleanFirstName, postFitReason } from './rules.js';
 
 const running = new Set<string>();
@@ -9,8 +11,8 @@ async function finishWave(work: Promise<void>[]) {
   const results = await Promise.allSettled(work);
   for (const result of results) if (result.status === 'rejected') throw result.reason;
 }
-const COMPANY_BATCH = 20;
-const TITLE_BATCH = 35;
+const COMPANY_BATCH = Math.min(20, Math.max(1, Number.parseInt(process.env.LLM_COMPANY_BATCH_SIZE || '20', 10) || 20));
+const TITLE_BATCH = Math.min(35, Math.max(1, Number.parseInt(process.env.LLM_TITLE_BATCH_SIZE || '35', 10) || 35));
 const POST_BATCH = 2000;
 const CONCURRENCY = Math.min(6, Math.max(1, Number(process.env.LLM_CONCURRENCY || 3)));
 
@@ -87,7 +89,7 @@ async function applyTitleDecisions(campaignId: string, keys: string[]) {
   );
 }
 
-async function companyBatch(id: string, prompt: string): Promise<boolean> {
+async function companyBatch(id: string, prompt: string, config: ProviderConfig): Promise<boolean> {
   const { rows } = await pool.query(
     `SELECT DISTINCT ON (company_key)
        company_key, company_name, company_domain, company_description,
@@ -120,6 +122,7 @@ async function companyBatch(id: string, prompt: string): Promise<boolean> {
           prompt,
           group.map((r) => ({ key: r.company_key, data: compactCompanyRecord(r) })),
           'company',
+          config,
         );
         const batchKeys = group.map((r) => r.company_key as string);
         const rowsPayload = group.map((r) => {
@@ -152,7 +155,7 @@ async function companyBatch(id: string, prompt: string): Promise<boolean> {
   return true;
 }
 
-async function titleBatch(id: string, prompt: string): Promise<boolean> {
+async function titleBatch(id: string, prompt: string, config: ProviderConfig): Promise<boolean> {
   const { rows } = await pool.query(
     `SELECT DISTINCT ON (title_key) title_key, job_title
      FROM leads
@@ -183,6 +186,7 @@ async function titleBatch(id: string, prompt: string): Promise<boolean> {
           prompt,
           group.map((r) => ({ key: r.title_key, data: { title: r.job_title || '' } })),
           'title',
+          config,
         );
         const batchKeys = group.map((r) => r.title_key as string);
         const rowsPayload = group.map((r) => {
@@ -257,7 +261,7 @@ async function work(id: string) {
     try {
       while (true) {
         const { rows } = await pool.query(
-          'SELECT stage, stop_requested, company_prompt, title_prompt FROM campaigns WHERE id=$1',
+          'SELECT stage, stop_requested, company_prompt, title_prompt, owner_hash FROM campaigns WHERE id=$1',
           [id],
         );
         const c = rows[0];
@@ -278,7 +282,7 @@ async function work(id: string) {
           continue;
         }
         if (c.stage === 'company') {
-          if (await companyBatch(id, c.company_prompt)) {
+          if (await companyBatch(id, c.company_prompt, await getWorkspaceProvider(c.owner_hash))) {
             await pool.query(`UPDATE campaigns SET updated_at=now() WHERE id=$1`, [id]);
             continue;
           }
@@ -286,7 +290,7 @@ async function work(id: string) {
           continue;
         }
         if (c.stage === 'title') {
-          if (await titleBatch(id, c.title_prompt)) {
+          if (await titleBatch(id, c.title_prompt, await getWorkspaceProvider(c.owner_hash))) {
             await pool.query(`UPDATE campaigns SET updated_at=now() WHERE id=$1`, [id]);
             continue;
           }

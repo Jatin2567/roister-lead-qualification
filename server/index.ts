@@ -10,6 +10,8 @@ import { join } from 'node:path';
 import { pool, migrate, summary } from './db.js';
 import { importCSV } from './import.js';
 import { generatePrompts } from './llm.js';
+import { getProviderHealth, getCachedProviderHealth } from './provider.js';
+import { getWorkspaceProvider, getPersonalProviderSettings, savePersonalProvider, removePersonalProvider } from './provider-credentials.js';
 import { launch, recoverJobs } from './worker.js';
 
 const app = express();
@@ -48,10 +50,13 @@ app.get(
   '/api/health',
   asyncRoute(async (_req, res) => {
     await pool.query('SELECT 1');
+    const provider = getCachedProviderHealth();
     res.json({
       ok: true,
       db: true,
-      llmConfigured: Boolean(process.env.LLM_API_KEY),
+      provider,
+      providerReady: provider.ok,
+      llmConfigured: Boolean(process.env.LLM_API_KEY?.trim()),
       model: process.env.LLM_MODEL || 'gemini-3.1-flash-lite',
       authRequired: Boolean(process.env.APP_ACCESS_TOKEN),
     });
@@ -68,7 +73,7 @@ app.use('/api', (req, res, next) => {
 });
 
 // Scope campaigns, leads, and exports to the creating browser via an HTTP-only session cookie.
-app.use('/api/campaigns', (req, res, next) => {
+app.use((req, res, next) => {
   const supplied = req.headers.cookie?.match(/(?:^|; *)qualification_session=([a-f0-9]{64})(?:;|$)/)?.[1];
   const session = supplied ?? randomBytes(32).toString('hex');
   if (!supplied) {
@@ -83,6 +88,40 @@ app.use('/api/campaigns', (req, res, next) => {
   res.locals.owner = createHash('sha256').update(session).digest('hex');
   next();
 });
+
+app.get('/api/provider-health', asyncRoute(async (_req, res) => {
+  await pool.query('SELECT 1');
+  const config = await getWorkspaceProvider(res.locals.owner);
+  const provider = await getProviderHealth(config);
+  res.json({
+    ok: true,
+    db: true,
+    provider,
+    providerReady: provider.ok,
+    llmConfigured: Boolean(config.apiKey),
+    model: config.model,
+    authRequired: Boolean(process.env.APP_ACCESS_TOKEN),
+  });
+}));
+
+app.get('/api/provider', asyncRoute(async (_req, res) => {
+  res.json(await getPersonalProviderSettings(res.locals.owner));
+}));
+
+app.put('/api/provider', asyncRoute(async (req, res) => {
+  await savePersonalProvider(
+    res.locals.owner,
+    String(req.body?.provider || ''),
+    String(req.body?.model || '').trim(),
+    String(req.body?.apiKey || '').trim(),
+  );
+  res.json(await getPersonalProviderSettings(res.locals.owner));
+}));
+
+app.delete('/api/provider', asyncRoute(async (_req, res) => {
+  await removePersonalProvider(res.locals.owner);
+  res.json(await getPersonalProviderSettings(res.locals.owner));
+}));
 
 app.use('/api/campaigns/:id', (req, res, next) => {
   if (!isUuid(req.params.id)) {
@@ -210,7 +249,7 @@ app.post(
       let promptError: string | undefined;
       let prompts: { company_prompt: string; title_prompt: string } | undefined;
       try {
-        prompts = await generatePrompts(text);
+        prompts = await generatePrompts(text, await getWorkspaceProvider(res.locals.owner));
       } catch (e) {
         promptError = String((e as Error).message).slice(0, 400);
       }
@@ -244,7 +283,7 @@ app.post(
       return;
     }
 
-    const prompts = await generatePrompts(rows[0].icp_text);
+    const prompts = await generatePrompts(rows[0].icp_text, await getWorkspaceProvider(res.locals.owner));
     const saved = await pool.query(
       `UPDATE campaigns
        SET company_prompt=$2, title_prompt=$3, updated_at=now()
@@ -557,12 +596,13 @@ app.use(express.static(join(process.cwd(), 'dist')));
 app.get('*', (_req, res) => res.sendFile(join(process.cwd(), 'dist', 'index.html')));
 
 app.use(
-  (err: Error & { status?: number; code?: string }, _req: Request, res: Response, _next: NextFunction) => {
+  (err: Error & { status?: number; code?: string; retryable?: boolean; retryAfterSeconds?: number }, _req: Request, res: Response, _next: NextFunction) => {
     console.error(err);
     if (!res.headersSent) {
+      if (err.retryAfterSeconds) res.setHeader('Retry-After', String(err.retryAfterSeconds));
       res
         .status(err.status || (err.code === 'LIMIT_FILE_SIZE' ? 413 : 500))
-        .json({ error: err.message || 'Unexpected error' });
+        .json({ error: err.message || 'Unexpected error', code: err.code, retryable: err.retryable });
     }
   },
 );

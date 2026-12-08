@@ -13,10 +13,16 @@ services:
       - key: LLM_API_KEY
         sync: false
       - key: LLM_BASE_URL
-        value: https://generativelanguage.googleapis.com/v1beta/openai
+        value: https://api.groq.com/openai/v1
       - key: LLM_MODEL
-        value: gemini-3.1-flash-lite
+        value: openai/gpt-oss-20b
       - key: LLM_CONCURRENCY
-        value: "2"
+        value: "1"
       - key: NODE_ENV
         value: production
+      - key: LLM_COMPANY_BATCH_SIZE
+        value: "8"
+      - key: LLM_TITLE_BATCH_SIZE
+        value: "20"
+      - key: PROVIDER_ENCRYPTION_KEY
+        sync: false

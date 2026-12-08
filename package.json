@@ -10,7 +10,7 @@
     "build": "tsc -p tsconfig.server.json && vite build",
     "start": "node dist-server/index.js",
     "check": "tsc --noEmit -p tsconfig.server.json && tsc --noEmit -p tsconfig.web.json",
-    "test": "node --experimental-strip-types --test server/rules.test.ts"
+    "test": "node --experimental-strip-types --test server/rules.test.ts server/provider.test.ts"
   },
   "engines": {
     "node": ">=22"

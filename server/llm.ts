@@ -1,6 +1,4 @@
-const base = (process.env.LLM_BASE_URL || 'https://generativelanguage.googleapis.com/v1beta/openai').replace(/\/$/, '');
-const model = process.env.LLM_MODEL || 'gemini-3.1-flash-lite';
-
+import { ProviderError, providerFailure, recordProviderResult, getDefaultProviderConfig, type ProviderConfig } from './provider.js';
 function parseJsonResponse(content: string): any {
   const clean = content
     .trim()
@@ -18,11 +16,13 @@ function parseJsonResponse(content: string): any {
   }
 }
 
-export async function askJSON(system: string, user: string): Promise<any> {
-  if (!process.env.LLM_API_KEY) {
-    throw new Error(
-      'LLM_API_KEY is missing. Set a chat model API key before generating prompts or processing leads.',
-    );
+export async function askJSON(system: string, user: string, config = getDefaultProviderConfig()): Promise<any> {
+  const base = config.baseUrl;
+  const model = config.model;
+  if (!config.apiKey) {
+    const error = new ProviderError('missing_key', 'LLM_API_KEY is missing from the deployment settings. Set a valid model key before retrying prompt generation or processing.', false);
+    recordProviderResult(error, config);
+    throw error;
   }
 
   let lastError: unknown;
@@ -33,12 +33,13 @@ export async function askJSON(system: string, user: string): Promise<any> {
       const payload: Record<string, unknown> = {
         model,
         temperature: 0,
-        max_tokens: 4096,
+        max_tokens: model.startsWith('openai/gpt-oss-') ? 2048 : 4096,
         messages: [
           { role: 'system', content: system },
           { role: 'user', content: user },
         ],
       };
+      if (model.startsWith('openai/gpt-oss-')) payload.reasoning_effort = 'low';
       if (useJsonMode) {
         payload.response_format = { type: 'json_object' };
       }
@@ -46,8 +47,9 @@ export async function askJSON(system: string, user: string): Promise<any> {
       const response = await fetch(`${base}/chat/completions`, {
         method: 'POST',
         headers: {
-          Authorization: `Bearer ${process.env.LLM_API_KEY}`,
+          Authorization: `Bearer ${config.apiKey}`,
           'Content-Type': 'application/json',
+          'User-Agent': 'roister-lead-qualification/1.0',
         },
         body: JSON.stringify(payload),
         signal: AbortSignal.timeout(90_000),
@@ -60,10 +62,7 @@ export async function askJSON(system: string, user: string): Promise<any> {
           useJsonMode = false;
           continue;
         }
-        if (![429, 500, 502, 503, 504].includes(response.status)) {
-          throw new Error(`Model API ${response.status}. Check provider access, model name and quota.`);
-        }
-        throw new Error(`Model provider temporarily unavailable (HTTP ${response.status}).`);
+        throw providerFailure(response.status, response.headers.get('retry-after'));
       }
 
       const data = (await response.json()) as {
@@ -73,15 +72,21 @@ export async function askJSON(system: string, user: string): Promise<any> {
       if (typeof content !== 'string') {
         throw new Error('Model returned no text');
       }
-      return parseJsonResponse(content);
+      const result = parseJsonResponse(content);
+      recordProviderResult(undefined, config);
+      return result;
     } catch (err) {
-      lastError = err;
-      if (err instanceof Error && err.message.startsWith('Model API ')) {
-        throw err;
-      }
+      lastError = err instanceof TypeError || (err instanceof Error && ['TimeoutError', 'AbortError'].includes(err.name))
+        ? new ProviderError('connection_failed', 'The AI provider connection failed or timed out. Retry prompt generation or resume processing. Saved batches are retained.', true)
+        : err;
+      const failure = lastError instanceof ProviderError
+        ? lastError
+        : new ProviderError('invalid_response', 'The AI provider returned an invalid response. Retry the request.', true);
+      recordProviderResult(failure, config);
+      if (!failure.retryable || (failure.retryAfterSeconds ?? 0) > 30) throw lastError;
       if (attempt < 3) {
         const jitter = Math.floor(Math.random() * 250);
-        await new Promise((resolve) => setTimeout(resolve, 750 * 2 ** attempt + jitter));
+        await new Promise((resolve) => setTimeout(resolve, Math.max(750 * 2 ** attempt + jitter, (failure.retryAfterSeconds ?? 0) * 1000)));
       }
     }
   }
@@ -89,7 +94,7 @@ export async function askJSON(system: string, user: string): Promise<any> {
   throw lastError;
 }
 
-export async function generatePrompts(icp: string) {
+export async function generatePrompts(icp: string, config?: ProviderConfig) {
   const systemPrompt = [
     'You write precise, well-structured lead-qualification prompts.',
     'Keep each generated prompt under 400 words while retaining all explicit qualification criteria.',
@@ -109,7 +114,7 @@ export async function generatePrompts(icp: string) {
     `ICP:\n${icp.slice(0, 25_000)}`,
   ].join('\n');
 
-  const result = await askJSON(systemPrompt, userPrompt);
+  const result = await askJSON(systemPrompt, userPrompt, config);
   if (
     typeof result.company_prompt !== 'string' ||
     typeof result.title_prompt !== 'string' ||
@@ -125,6 +130,7 @@ export async function classify(
   prompt: string,
   items: Array<{ key: string; data: unknown }>,
   label: string,
+  config?: ProviderConfig,
 ): Promise<Map<string, { fit: boolean; reason: string }>> {
   if (!items.length) return new Map();
 
@@ -149,6 +155,7 @@ export async function classify(
     const response = await askJSON(
       systemPrompt,
       `${prompt}\n\nClassify these independent records:\n${JSON.stringify(wireItems)}`,
+      config,
     );
 
     if (!Array.isArray(response.results) || response.results.length !== items.length) {
@@ -180,8 +187,8 @@ export async function classify(
       (err instanceof SyntaxError || /returned (an incomplete|invalid|no text)/.test(err.message))
     ) {
       const mid = Math.ceil(items.length / 2);
-      const left = await classify(prompt, items.slice(0, mid), label);
-      const right = await classify(prompt, items.slice(mid), label);
+      const left = await classify(prompt, items.slice(0, mid), label, config);
+      const right = await classify(prompt, items.slice(mid), label, config);
       return new Map([...left, ...right]);
     }
     throw err;

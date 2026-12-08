@@ -4,7 +4,7 @@ import { CampaignDetail } from './components/CampaignDetail';
 import { CampaignList } from './components/CampaignList';
 import { CreateCampaign } from './components/CreateCampaign';
 import { SettingsModal } from './components/SettingsModal';
-import { Campaign, Detail } from './types';
+import { Campaign, Detail, HealthStatus } from './types';
 
 export function App() {
   const [campaigns, setCampaigns] = useState<Campaign[]>([]);
@@ -16,7 +16,21 @@ export function App() {
   const [error, setError] = useState('');
   const [notice, setNotice] = useState('');
   const [showSettings, setShowSettings] = useState(false);
+  const [provider, setProvider] = useState<HealthStatus['provider'] | null>(null);
+  const [checkingProvider, setCheckingProvider] = useState(false);
   const [tokenInput, setTokenInput] = useState(getAccessToken());
+
+  async function refreshProvider() {
+    setCheckingProvider(true);
+    try {
+      const health = await api<HealthStatus>('/provider-health');
+      setProvider(health.provider);
+    } catch (error) {
+      setProvider({ ok: false, code: 'check_failed', message: (error as Error).message, checkedAt: null });
+    } finally {
+      setCheckingProvider(false);
+    }
+  }
 
   async function refreshList() {
     try {
@@ -36,6 +50,7 @@ export function App() {
 
   useEffect(() => {
     void refreshList();
+    void refreshProvider();
   }, []);
 
   useEffect(() => {
@@ -78,6 +93,7 @@ export function App() {
       });
 
       await refreshList();
+      void refreshProvider();
       openCampaign(createdId, 'Prompts');
       setNotice(
         uploaded.promptError
@@ -102,6 +118,7 @@ export function App() {
     try {
       await fn();
       setNotice(success);
+      void refreshProvider();
       if (selected) await refreshDetail(selected);
       await refreshList();
     } catch (e) {
@@ -209,6 +226,18 @@ export function App() {
           </div>
         </header>
 
+        {provider && !provider.ok && (
+          <div className="alert error" role="alert">
+            <span>{provider.message}</span>
+            {provider.code === 'quota_exceeded' && (
+              <button type="button" onClick={() => setShowSettings(true)}>Use my own API key</button>
+            )}
+            <button type="button" disabled={checkingProvider} onClick={refreshProvider}>
+              {checkingProvider ? 'Checking...' : 'Check provider again'}
+            </button>
+          </div>
+        )}
+
         {error && (
           <div className="alert error" role="alert">
             <span>{error}</span>
@@ -268,6 +297,7 @@ export function App() {
 
       {showSettings && (
         <SettingsModal
+          onProviderChange={() => { void refreshProvider(); }}
           tokenInput={tokenInput}
           onChangeToken={setTokenInput}
           onClose={() => setShowSettings(false)}
