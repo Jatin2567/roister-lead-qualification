@@ -89,12 +89,13 @@ app.use((req, res, next) => {
   next();
 });
 
-app.get('/api/provider-health', asyncRoute(async (_req, res) => {
+app.get(['/api/provider-health', '/api/ready'], asyncRoute(async (req, res) => {
   await pool.query('SELECT 1');
   const config = await getWorkspaceProvider(res.locals.owner);
   const provider = await getProviderHealth(config);
-  res.json({
-    ok: true,
+  const readiness = req.path === '/api/ready';
+  res.status(readiness && !provider.ok ? 503 : 200).json({
+    ok: readiness ? provider.ok : true,
     db: true,
     provider,
     providerReady: provider.ok,
@@ -260,6 +261,7 @@ app.post(
         csv: csv.originalname,
         company: prompts?.company_prompt ?? null,
         title: prompts?.title_prompt ?? null,
+        error: promptError,
       });
 
       res.json({ ok: true, promptError, summary: await summary(id) });
@@ -283,10 +285,19 @@ app.post(
       return;
     }
 
-    const prompts = await generatePrompts(rows[0].icp_text, await getWorkspaceProvider(res.locals.owner));
+    let prompts: { company_prompt: string; title_prompt: string };
+    try {
+      prompts = await generatePrompts(rows[0].icp_text, await getWorkspaceProvider(res.locals.owner));
+    } catch (error) {
+      await pool.query(
+        "UPDATE campaigns SET error=$2, updated_at=now() WHERE id=$1 AND stage='ready' AND icp_text=$3",
+        [id, String((error as Error).message).slice(0, 400), rows[0].icp_text],
+      );
+      throw error;
+    }
     const saved = await pool.query(
       `UPDATE campaigns
-       SET company_prompt=$2, title_prompt=$3, updated_at=now()
+       SET company_prompt=$2, title_prompt=$3, error=NULL, updated_at=now()
        WHERE id=$1 AND stage='ready' AND icp_text=$4`,
       [id, prompts.company_prompt, prompts.title_prompt, rows[0].icp_text],
     );
@@ -309,7 +320,7 @@ app.patch(
       return;
     }
     const result = await pool.query(
-      `UPDATE campaigns SET company_prompt=$2, title_prompt=$3, updated_at=now()
+      `UPDATE campaigns SET company_prompt=$2, title_prompt=$3, error=NULL, updated_at=now()
        WHERE id=$1 AND stage='ready' RETURNING id`,
       [id, company, title],
     );

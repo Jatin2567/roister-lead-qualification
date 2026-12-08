@@ -99,6 +99,7 @@ export async function importCSV(
     csv: string;
     company: string | null;
     title: string | null;
+    error?: string | null;
   },
 ) {
   const client = await pool.connect();
@@ -192,7 +193,7 @@ export async function importCSV(
       `UPDATE campaigns
        SET imported_count=$2, parse_error_count=$3, source_columns=$4, stage=$5,
            icp_text=$6, icp_filename=$7, company_prompt=$8, title_prompt=$9,
-           csv_filename=$10, error=NULL, updated_at=now()
+           csv_filename=$10, error=$11, updated_at=now()
        WHERE id=$1`,
       [
         campaignId,
@@ -205,6 +206,7 @@ export async function importCSV(
         inputs.company,
         inputs.title,
         inputs.csv,
+        inputs.error ?? null,
       ],
     );
 

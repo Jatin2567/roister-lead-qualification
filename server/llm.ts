@@ -82,6 +82,7 @@ export async function askJSON(system: string, user: string, config = getDefaultP
       const failure = lastError instanceof ProviderError
         ? lastError
         : new ProviderError('invalid_response', 'The AI provider returned an invalid response. Retry the request.', true);
+      lastError = failure;
       recordProviderResult(failure, config);
       if (!failure.retryable || (failure.retryAfterSeconds ?? 0) > 30) throw lastError;
       if (attempt < 3) {
@@ -102,6 +103,7 @@ export async function generatePrompts(icp: string, config?: ProviderConfig) {
     'Preserve explicit segment, industry, niche, firmographic, headcount, geographic, positive, negative, and disqualifying criteria from the ICP.',
     'Use the detailed Segment section as the active qualification target; other segments in the organization overview are context.',
     'Preserve both primary and secondary buyer titles.',
+    'Explicitly listed buyer roles must remain eligible. Do not impose a new seniority floor or discard a listed role because of a general seniority preference.',
     'Instruct the evaluator to prefer precise numeric headcount over a broad band when both appear and conflict.',
     'Instruct the evaluator to treat unobserved buying signals as unknown rather than disqualifying, and never invent criteria.',
   ].join(' ');

@@ -1347,8 +1347,60 @@ select:focus {
   line-height: 1.55;
 }
 
+/* Provider settings and recovery */
+button:focus-visible, input:focus-visible, select:focus-visible, textarea:focus-visible {
+  outline: 3px solid #7ea2ff;
+  outline-offset: 3px;
+}
+.provider-indicator { border: 0; background: transparent; padding: 8px; cursor: pointer; }
+.online-dot.checking { background: #c38c20; }
+.online-dot.unavailable { background: #d95650; }
+.crumb { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.settings-dialog {
+  max-width: 620px;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  max-height: min(90vh, 780px);
+}
+.settings-header { display: flex; justify-content: space-between; align-items: flex-start; gap: 16px; padding: 24px 26px 16px; }
+.settings-header h2 { margin: 0; font-size: 21px; }
+.settings-mode { margin: 7px 0 0; color: #65748e; font-size: 12px; }
+.settings-nav { display: flex; gap: 4px; padding: 0 20px; border-bottom: 1px solid #e3e9f3; flex-shrink: 0; }
+.settings-nav button { padding: 12px 10px; border: 0; border-bottom: 2px solid transparent; background: transparent; color: #65748e; font-size: 12px; font-weight: 700; }
+.settings-nav button[aria-pressed='true'] { color: #2459e6; border-bottom-color: #2459e6; }
+.settings-body { padding: 22px 26px; overflow: auto; min-height: 260px; }
+.settings-body h3 { font-size: 15px; margin: 0 0 12px; }
+.settings-help { color: #65748e; font-size: 12px; line-height: 1.7; margin: 12px 0 18px; }
+.settings-form-row { display: grid; grid-template-columns: 1fr 1.35fr; gap: 16px; }
+.settings-dialog .input { width: 100%; margin-bottom: 16px; }
+.settings-dialog .form-actions { justify-content: flex-start; flex-wrap: wrap; }
+.settings-dialog .health-row { gap: 18px; line-height: 1.6; }
+.settings-dialog .health-row strong { text-align: right; overflow-wrap: anywhere; }
+.settings-dialog .health-box + p { line-height: 1.7; }
+.settings-dialog .health-box ~ .btn { margin: 0 8px 8px 0; }
+.settings-footer { padding: 14px 26px; display: flex; justify-content: flex-end; border-top: 1px solid #e3e9f3; background: #f9fbff; }
+.settings-message { padding: 12px 14px; border: 1px solid #dce5f1; border-radius: 8px; font-size: 12px; line-height: 1.65; margin: 12px 0; }
+.settings-message.error { color: #9d3c31; background: #fff3f0; border-color: #f3d2ca; }
+.settings-message.success { color: #256443; background: #eefaf3; border-color: #cdebd9; }
+.settings-message.warning { color: #8c5c12; background: #fffaed; border-color: #f3e4b7; }
+.alert { flex-wrap: wrap; line-height: 1.65; }
+.alert > span { flex: 1 1 260px; overflow-wrap: anywhere; }
+.alert button:not([aria-label^='Dismiss']) { font-size: 12px; font-weight: 700; line-height: 1.5; padding: 8px 10px; border: 1px solid currentColor; border-radius: 6px; }
+.recovery-alert { align-items: flex-start; }
+.recovery-message { display: block; margin: 5px 0; }
+.recovery-alert small { display: block; opacity: .85; }
+.recovery-actions { display: flex; gap: 8px; flex-wrap: wrap; }
+.results-message { margin: 0 20px 16px; display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+.results-loading { margin: 0 22px 18px; color: #65748e; font-size: 12px; }
+.detail-heading > div:first-child { min-width: 0; }
+.detail-heading h1, .detail-heading p { overflow-wrap: anywhere; }
+.header-actions { flex-shrink: 0; flex-wrap: wrap; }
+
 /* Responsive */
 @media (max-width: 1050px) {
+  .detail-heading { flex-direction: column; align-items: flex-start; }
   .stat-grid-4 {
     grid-template-columns: repeat(2, 1fr);
   }
@@ -1363,6 +1415,22 @@ select:focus {
     padding-left: 24px;
     padding-right: 24px;
   }
+}
+
+@media (max-width: 480px) {
+  .modal-backdrop { padding: 10px; }
+  .settings-header { padding: 20px 18px 12px; }
+  .settings-body { padding: 18px; }
+  .settings-nav { padding: 0 8px; }
+  .settings-nav button { padding: 12px 8px; font-size: 11px; }
+  .settings-form-row { grid-template-columns: 1fr; gap: 0; }
+  .settings-footer { padding: 12px 18px; }
+  .health-row { flex-direction: column; gap: 3px !important; }
+  .settings-dialog .health-row strong { text-align: left; }
+  .header-actions { width: 100%; }
+  .header-actions .btn { width: 100%; }
+  .tabs { gap: 18px; }
+  .pagination { flex-wrap: wrap; gap: 12px; }
 }
 
 @media (max-width: 780px) {
@@ -1419,3 +1487,6 @@ select:focus {
     margin: 12px 16px -10px;
   }
 }
+
+.lead-open { border: 0; background: transparent; color: inherit; padding: 3px 0; font: inherit; text-align: left; cursor: pointer; }
+.lead-open:hover { color: #2459e6; text-decoration: underline; }

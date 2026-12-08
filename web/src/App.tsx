@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { api, getAccessToken, setAccessToken } from './api';
 import { CampaignDetail } from './components/CampaignDetail';
 import { CampaignList } from './components/CampaignList';
@@ -9,6 +9,8 @@ import { Campaign, Detail, HealthStatus } from './types';
 export function App() {
   const [campaigns, setCampaigns] = useState<Campaign[]>([]);
   const [selected, setSelected] = useState<string | null>(null);
+  const selectedRef = useRef(selected);
+  selectedRef.current = selected;
   const [initialTab, setInitialTab] = useState<'Overview' | 'Prompts' | 'Files' | 'Leads'>('Overview');
   const [detail, setDetail] = useState<Detail | null>(null);
   const [creating, setCreating] = useState(false);
@@ -16,6 +18,7 @@ export function App() {
   const [error, setError] = useState('');
   const [notice, setNotice] = useState('');
   const [showSettings, setShowSettings] = useState(false);
+  const [settingsSection, setSettingsSection] = useState<'connection' | 'personal' | 'access'>('connection');
   const [provider, setProvider] = useState<HealthStatus['provider'] | null>(null);
   const [checkingProvider, setCheckingProvider] = useState(false);
   const [tokenInput, setTokenInput] = useState(getAccessToken());
@@ -42,7 +45,8 @@ export function App() {
 
   async function refreshDetail(id: string) {
     try {
-      setDetail(await api<Detail>(`/campaigns/${id}`));
+      const result = await api<Detail>(`/campaigns/${id}`);
+      if (selectedRef.current === id) setDetail(result);
     } catch (e) {
       setError((e as Error).message);
     }
@@ -52,6 +56,21 @@ export function App() {
     void refreshList();
     void refreshProvider();
   }, []);
+
+  useEffect(() => {
+    if (!notice) return;
+    const timer = setTimeout(() => setNotice(''), 6000);
+    return () => clearTimeout(timer);
+  }, [notice]);
+
+  useEffect(() => {
+    if (detail?.stage === 'failed' || detail?.stage === 'complete') void refreshProvider();
+  }, [detail?.id, detail?.stage]);
+
+  function openSettings(section: 'connection' | 'personal' | 'access' = 'connection') {
+    setSettingsSection(section);
+    setShowSettings(true);
+  }
 
   useEffect(() => {
     if (!selected) return;
@@ -118,12 +137,12 @@ export function App() {
     try {
       await fn();
       setNotice(success);
-      void refreshProvider();
-      if (selected) await refreshDetail(selected);
       await refreshList();
     } catch (e) {
       setError((e as Error).message);
     } finally {
+      void refreshProvider();
+      if (selected) await refreshDetail(selected);
       setBusy(false);
     }
   }
@@ -192,7 +211,7 @@ export function App() {
         <button
           type="button"
           className={`side-link ${showSettings ? 'active' : ''}`}
-          onClick={() => setShowSettings(true)}
+          onClick={() => openSettings()}
         >
           <span>⚙</span> Settings
         </button>
@@ -221,24 +240,24 @@ export function App() {
               </>
             )}
           </div>
-          <div className="top-right">
-            <span className="online-dot" /> Lead Qualification Pipeline
-          </div>
+          <button type="button" className="top-right provider-indicator" onClick={() => openSettings()}
+            title={provider?.checkedAt ? 'Last provider check: ' + new Date(provider.checkedAt).toLocaleString() : 'Open provider status'}>
+            <span className={'online-dot ' + (checkingProvider || !provider ? 'checking' : provider.ok ? '' : 'unavailable')} />
+            {checkingProvider || !provider ? 'Checking AI provider' : provider.ok ? 'AI provider verified' : 'AI provider needs attention'}
+          </button>
         </header>
 
-        {provider && !provider.ok && (
+        {provider && !provider.ok && !detail?.error && (
           <div className="alert error" role="alert">
             <span>{provider.message}</span>
-            {provider.code === 'quota_exceeded' && (
-              <button type="button" onClick={() => setShowSettings(true)}>Use my own API key</button>
-            )}
+            <button type="button" onClick={() => openSettings('personal')}>Use my own API key</button>
             <button type="button" disabled={checkingProvider} onClick={refreshProvider}>
               {checkingProvider ? 'Checking...' : 'Check provider again'}
             </button>
           </div>
         )}
 
-        {error && (
+        {error && error !== detail?.error && (
           <div className="alert error" role="alert">
             <span>{error}</span>
             <button type="button" onClick={() => setError('')} aria-label="Dismiss error">
@@ -287,6 +306,7 @@ export function App() {
             onAction={runAction}
             onExport={() => exportCSV(detail.id, detail.name)}
             onRefresh={() => refreshDetail(detail.id)}
+            onProviderSettings={() => openSettings()}
           />
         ) : (
           <div className="content">
@@ -297,6 +317,7 @@ export function App() {
 
       {showSettings && (
         <SettingsModal
+          initialSection={settingsSection}
           onProviderChange={() => { void refreshProvider(); }}
           tokenInput={tokenInput}
           onChangeToken={setTokenInput}

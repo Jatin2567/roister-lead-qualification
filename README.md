@@ -96,13 +96,16 @@ npm start
 
 ## Acceptance run
 
+See [the review fixes and verification record](docs/verification.md) for the current provider, exact public checks, and external-service limits.
+
+
 Using the supplied market-research CSV and ICP, the integration run imported 337 records. Preprocessing retained 210, with 114 blank addresses, 6 malformed addresses, and 7 duplicate addresses. The harness checks that the summary and exported CSV agree.
 
 A second local run on PostgreSQL imported, qualified, and exported 30,000 synthetic leads in 23.7 seconds. All rows shared a company and title, so the worker made two scoring requests. Both runs used a controlled model endpoint. Real campaign duration also depends on the number of distinct companies and titles, provider latency, and rate limits.
 
 A repeat 30,000-row controlled run completed in 8.0 seconds. Separate local end-to-end runs used the real Gemini 3.1 Flash-Lite API and isolated PostgreSQL databases. An out-of-profile lead was rejected at company fit. A matching North American market-research firm with 75 employees and a Chief Marketing Officer passed company fit and title fit, and its cleaned contact appeared in the downloaded CSV. The matching run recovered from one provider transport timeout through the retry path. To accommodate the execution environment, these live runs forwarded HTTP requests through a temporary local transport relay.
 
-Model responses are limited to 4,096 output tokens, and prompt generation requests concise qualification prompts. Browser smoke checks using API fixtures verified the campaign list, campaign creation form, and a 390-pixel viewport with no horizontal overflow or JavaScript page errors. Neon connectivity and its five application tables were checked independently through the Neon connector. Full deployed workflow verification requires the hosted service.
+Model responses are capped at 2,048 output tokens for GPT OSS and 4,096 for other models, and prompt generation requests concise qualification prompts. Browser smoke checks using API fixtures verified the campaign list, campaign creation form, and a 390-pixel viewport with no horizontal overflow or JavaScript page errors. Neon connectivity and its application tables were checked independently through the Neon connector. Public-URL verification is recorded separately in [docs/verification.md](docs/verification.md).
 
 The acceptance harness also processes 120 distinct companies, terminates the application after 60 company decisions have committed, and restarts it. The job completes automatically and the harness verifies that committed company decisions were never requested again. Pause/resume is exercised separately on the supplied CSV. In-flight requests can be repeated after an interruption, while committed decisions are reused.
 
@@ -120,8 +123,8 @@ Because the app handles large CSV uploads (up to `MAX_UPLOAD_MB`, e.g. 100 MB) a
 2. Create a Node.js web service (or Docker service using the included `Dockerfile`) with:
    - **Build Command:** `npm ci && npm run build`
    - **Start Command:** `npm start`
-   - **Environment Variables:** `DATABASE_URL`, `LLM_API_KEY`, `LLM_BASE_URL`, `LLM_MODEL`, `LLM_CONCURRENCY=3`, `NODE_ENV=production`
-3. Verify `/api/health` returns `{ "ok": true, "db": true, "llmConfigured": true }`.
+   - **Environment Variables:** `DATABASE_URL`, `LLM_API_KEY`, `LLM_BASE_URL`, `LLM_MODEL`, `LLM_CONCURRENCY=1`, `NODE_ENV=production`
+3. Verify `/api/health` reports database liveness, then call `/api/ready` and require HTTP 200 with `providerReady: true`. Complete an upload-to-export run on the public URL; a configured key alone does not establish model availability.
 
 ### Model provider configuration
 
@@ -146,13 +149,14 @@ Use the live service URL from Render for submission. Free services can suspend a
 The application checks the deployed model with a small real request when the workspace opens or a user checks Settings. A configured key alone is labelled unverified until a request succeeds. Failed checks appear in the workspace and Settings with a timestamp and a retry control.
 
 - GET /api/health reports database liveness and the latest cached provider result through providerReady and provider. Its ok field reports application/database health.
+- GET /api/ready returns HTTP 200 only when the database and current workspace provider are ready; provider failures return HTTP 503. This is a release verification endpoint. Keep Render instance health checks on /api/health so an upstream outage does not prevent access to Settings, exports, or recovery controls.
 - GET /api/provider-health performs a real model check with an eight-second deadline. Successful checks are cached for 60 seconds, failures for 15 seconds, and concurrent checks share one request.
 - Access errors, missing models, quota/billing limits, upstream outages, and connection failures have separate public diagnostics. Provider response bodies and credentials are excluded from those diagnostics.
-- Temporary failures use bounded exponential backoff and respect Retry-After. A requested wait above 30 seconds returns control for a later retry. Access/model errors fail immediately. Imported files stay in PostgreSQL when prompt generation fails. Regenerate from ICP retries prompt generation against the saved inputs. Retry / Resume Processing uses completed batch checkpoints.
+- Temporary failures use bounded exponential backoff and respect Retry-After. A requested wait above 30 seconds returns control for a later retry. Access/model errors fail immediately. Imported files and the specific prompt failure stay in PostgreSQL when prompt generation fails, including after refresh. The campaign has direct Provider settings and Retry prompt generation controls. Regenerate from ICP retries prompt generation against the saved inputs. Retry / Resume Processing uses completed batch checkpoints.
 
 Before submitting a deployed version, record its commit, model, verification time, and a small public-URL run. Upload a CSV and ICP, verify generated prompts, process until Completed, download the qualified CSV, and reconcile its row count with the summary. Document provider limits and any unsuccessful steps. A passing liveness endpoint alone leaves provider verification pending.
 
-The acceptance harness simulates upstream 503 and 401 responses, verifies bounded retries and accurate health status, then restores the provider and completes the same imported campaigns without re-uploading.
+The acceptance harness simulates upstream 503, 401, and 429 responses, verifies bounded retries and accurate health status, then restores the provider and completes the same imported campaigns without re-uploading.
 
 ### Personal provider keys
 
@@ -169,6 +173,7 @@ Provider quotas still apply to personal keys. Batch sizes are configurable throu
 | Method & Endpoint | Purpose |
 | --- | --- |
 | GET /api/health | Database liveness and cached shared-provider status |
+| GET /api/ready | Deployment readiness; 503 when model verification fails |
 | GET /api/provider-health | Probe the current workspace provider |
 | GET /api/provider | Personal provider metadata with no key |
 | PUT /api/provider | Save an encrypted personal provider key |

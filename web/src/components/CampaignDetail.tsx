@@ -21,6 +21,7 @@ type Props = {
   onAction: (fn: () => Promise<unknown>, success: string) => Promise<void>;
   onExport: () => Promise<void>;
   onRefresh: () => Promise<void>;
+  onProviderSettings: () => void;
 };
 
 const STEPS = ['Import', 'Clean', 'Company Fit', 'Title Fit', 'Finalize'] as const;
@@ -56,6 +57,7 @@ export function CampaignDetail({
   onAction,
   onExport,
   onRefresh,
+  onProviderSettings,
 }: Props) {
   const [tab, setTab] = useState<'Overview' | 'Prompts' | 'Files' | 'Leads'>(initialTab);
   const [companyPrompt, setCompanyPrompt] = useState(detail.company_prompt || '');
@@ -76,6 +78,10 @@ export function CampaignDetail({
   });
   const [inspectLead, setInspectLead] = useState<Lead | null>(null);
   const [importErrors, setImportErrors] = useState<ImportErrorRow[]>([]);
+  const [leadsLoading, setLeadsLoading] = useState(true);
+  const [leadsError, setLeadsError] = useState('');
+  const [filesError, setFilesError] = useState('');
+  const [reloadResults, setReloadResults] = useState(0);
 
   const [replaceCsv, setReplaceCsv] = useState<File | null>(null);
   const [replaceIcp, setReplaceIcp] = useState<File | null>(null);
@@ -95,6 +101,9 @@ export function CampaignDetail({
 
   useEffect(() => {
     if (tab !== 'Leads') return;
+    const controller = new AbortController();
+    setLeadsLoading(true);
+    setLeadsError('');
     const params = new URLSearchParams({
       status: statusFilter,
       companyFit: companyFitFilter,
@@ -102,9 +111,11 @@ export function CampaignDetail({
       q: debouncedQuery,
       page: String(page),
     });
-    api<{ rows: Lead[]; total: number; pages: number }>(`/campaigns/${detail.id}/leads?${params}`)
-      .then(setLeads)
-      .catch(() => {});
+    api<{ rows: Lead[]; total: number; pages: number }>(`/campaigns/${detail.id}/leads?${params}`, { signal: controller.signal })
+      .then(result => { if (!controller.signal.aborted) setLeads(result); })
+      .catch(error => { if (!controller.signal.aborted) setLeadsError((error as Error).message); })
+      .finally(() => { if (!controller.signal.aborted) setLeadsLoading(false); });
+    return () => controller.abort();
   }, [
     detail.id,
     detail.updated_at,
@@ -115,14 +126,18 @@ export function CampaignDetail({
     titleFitFilter,
     debouncedQuery,
     page,
+    reloadResults,
   ]);
 
   useEffect(() => {
     if (tab !== 'Files') return;
-    api<ImportErrorRow[]>(`/campaigns/${detail.id}/errors`)
-      .then(setImportErrors)
-      .catch(() => {});
-  }, [detail.id, detail.updated_at, tab]);
+    const controller = new AbortController();
+    setFilesError('');
+    api<ImportErrorRow[]>(`/campaigns/${detail.id}/errors`, { signal: controller.signal })
+      .then(result => { if (!controller.signal.aborted) setImportErrors(result); })
+      .catch(error => { if (!controller.signal.aborted) setFilesError((error as Error).message); });
+    return () => controller.abort();
+  }, [detail.id, detail.updated_at, tab, reloadResults]);
 
   const promptsDirty =
     companyPrompt !== (detail.company_prompt || '') ||
@@ -261,17 +276,26 @@ export function CampaignDetail({
         ))}
       </nav>
 
-      {detail.stage === 'ready' && (!detail.company_prompt || !detail.title_prompt) && (
+      {detail.stage === 'ready' && !detail.error && (!detail.company_prompt || !detail.title_prompt) && (
         <div className="alert error inline-alert" role="alert">
           Files are saved, but AI prompts are unavailable. Open Prompts and use Regenerate from ICP to retry without uploading again. Check provider status in Settings for the failure reason.
         </div>
       )}
 
       {detail.error && (
-        <div className="alert error inline-alert">
+        <div className="alert error inline-alert recovery-alert" role="alert">
           <span>
-            <strong>Processing paused with error:</strong> {detail.error}
+            <strong>{detail.stage === 'ready' ? 'Prompt generation needs attention' : 'Processing needs attention'}</strong>
+            <span className="recovery-message">{detail.error}</span>
+            <small>{detail.stage === 'ready' ? 'Your files are saved. Retry without uploading again.' : 'Completed batches are saved. Retry resumes from the last completed batch.'}</small>
           </span>
+          <div className="recovery-actions">
+            <button type="button" disabled={busy} onClick={onProviderSettings}>Provider settings</button>
+            {detail.stage === 'ready' && <button type="button" disabled={busy} onClick={() => onAction(
+              () => api(`/campaigns/${detail.id}/generate-prompts`, { method: 'POST' }),
+              'Prompts generated. Review them before processing.',
+            )}>{busy ? 'Retrying...' : 'Retry prompt generation'}</button>}
+          </div>
         </div>
       )}
 
@@ -589,6 +613,9 @@ export function CampaignDetail({
       {tab === 'Files' && (
         <>
           <div className="card files-card">
+            {filesError && <div className="settings-message error" role="alert">Could not load the import audit: {filesError}
+              <button type="button" className="btn ghost" onClick={() => setReloadResults(value => value + 1)}>Try again</button>
+            </div>}
             <div className="card-heading">
               <div>
                 <h2>Source Files</h2>
@@ -672,13 +699,14 @@ export function CampaignDetail({
             <div>
               <h2>Lead Results</h2>
               <span>
-                {fmt(leads.total)} matching records · Click any row for full audit details
+                {leadsLoading ? 'Loading results...' : leadsError ? 'Results unavailable' : fmt(leads.total) + ' matching records'} · Click any row for full audit details
               </span>
             </div>
 
             <div className="lead-controls">
               <input
                 className="search-input"
+                aria-label="Search leads"
                 type="search"
                 placeholder="Search email, name, company, title…"
                 value={searchQuery}
@@ -748,7 +776,12 @@ export function CampaignDetail({
             </div>
           </div>
 
-          <div className="table-wrap">
+          {leadsError && <div className="settings-message error results-message" role="alert">
+            <span>Could not load results: {leadsError}</span>
+            <button type="button" className="btn ghost" onClick={() => setReloadResults(value => value + 1)}>Try again</button>
+          </div>}
+          {leadsLoading && <p className="results-loading" role="status">Loading matching leads...</p>}
+          <div className="table-wrap" aria-busy={leadsLoading}>
             <table>
               <thead>
                 <tr>
@@ -762,7 +795,7 @@ export function CampaignDetail({
                 </tr>
               </thead>
               <tbody>
-                {leads.rows.map((lead) => {
+                {!leadsLoading && !leadsError && leads.rows.map((lead) => {
                   const cFit = companyFitState(lead.status);
                   const tFit = titleFitState(lead.status);
                   const displayFirst = lead.cleaned_first_name || lead.first_name || '—';
@@ -772,7 +805,7 @@ export function CampaignDetail({
 
                   return (
                     <tr key={lead.id} onClick={() => setInspectLead(lead)}>
-                      <td title={lead.email || ''}>{lead.email || '—'}</td>
+                      <td title={lead.email || ''}><button type="button" className="lead-open" onClick={() => setInspectLead(lead)} aria-label={'View lead ' + (lead.email || 'row ' + lead.row_number)}>{lead.email || '—'}</button></td>
                       <td>
                         <span>{displayFirst}</span>
                         {firstCleaned && (
@@ -826,17 +859,17 @@ export function CampaignDetail({
                 })}
               </tbody>
             </table>
-            {leads.rows.length === 0 && (
+            {!leadsLoading && !leadsError && leads.rows.length === 0 && (
               <div className="empty compact">No leads match the current filters.</div>
             )}
           </div>
 
           <div className="pagination">
             <span>
-              {startItem}–{endItem} of {fmt(leads.total)}
+              {leadsLoading ? 'Loading...' : leadsError ? 'Results unavailable' : startItem + '-' + endItem + ' of ' + fmt(leads.total)}
             </span>
             <div className="page-buttons">
-              <button type="button" disabled={page <= 1} onClick={() => setPage(page - 1)}>
+              <button type="button" aria-label="Previous page" disabled={leadsLoading || !!leadsError || page <= 1} onClick={() => setPage(page - 1)}>
                 ‹
               </button>
               {pageNumbers(page, Math.max(1, leads.pages)).map((p, idx) =>
@@ -848,6 +881,9 @@ export function CampaignDetail({
                   <button
                     key={p}
                     type="button"
+                    disabled={leadsLoading || !!leadsError}
+                    aria-label={"Page " + p}
+                    aria-current={page === p ? "page" : undefined}
                     className={page === p ? 'active-page' : ''}
                     onClick={() => setPage(p)}
                   >
@@ -857,7 +893,7 @@ export function CampaignDetail({
               )}
               <button
                 type="button"
-                disabled={page >= leads.pages}
+                aria-label="Next page" disabled={leadsLoading || !!leadsError || page >= leads.pages}
                 onClick={() => setPage(page + 1)}
               >
                 ›

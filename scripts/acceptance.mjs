@@ -25,6 +25,7 @@ const model=createServer(async(req,res)=>{
   if(failureStatus){
     failedRequests++;
     res.statusCode=failureStatus;
+    if(failureStatus===429)res.setHeader('retry-after','120');
     res.end(JSON.stringify({error:{message:'private upstream diagnostic'}}));
     return;
   }
@@ -154,7 +155,7 @@ try{
  const mixed=await run('Edge cases',fixture,{expected:[6,6,0,0,0],parseErrors:1});
  assert.deepEqual([mixed.s.companyNoFit,mixed.s.titleNoFit,mixed.s.personalEmail,mixed.s.domainMismatch,mixed.s.qualified],[1,1,1,1,2]);
  assert.equal(mixed.out[0]['First Name'],'Mary');assert.equal(mixed.out[0]['Company Name'],'Acme');
- for(const status of [503,401]){
+ for(const status of [503,401,429,200]){
    const c=await api('/campaigns',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({name:'Provider recovery '+status})});
    const path='/campaigns/'+c.id;
    const form=new FormData();
@@ -163,23 +164,31 @@ try{
    failureStatus=status;failedRequests=0;
    const imported=await api(path+'/upload',{method:'POST',body:form});
    assert.equal(imported.summary.imported,1);
-   assert.match(imported.promptError,status===503?/temporarily unavailable/:/rejected access/);
+   assert.match(imported.promptError,status===503?/temporarily unavailable/:status===429?/quota/:status===200?/invalid response/:/rejected access/);
    assert.equal(imported.promptError.includes('private upstream diagnostic'),false);
-   assert.equal(failedRequests,status===503?4:1);
+   assert.equal(failedRequests,[503,200].includes(status)?4:1);
    const unhealthy=await api('/health');
    assert.equal(unhealthy.ok,true);
    assert.equal(unhealthy.providerReady,false);
-   assert.equal(unhealthy.provider.code,status===503?'provider_unavailable':'access_denied');
+   assert.equal(unhealthy.provider.code,status===503?'provider_unavailable':status===429?'quota_exceeded':status===200?'invalid_response':'access_denied');
    assert.equal((await api(path)).stage,'ready');
+   assert.equal((await api(path)).error, imported.promptError, 'Prompt failures must survive a fresh detail request');
+   const readiness=await fetch(base+'/api/ready',{headers:{cookie}});
+   assert.equal(readiness.status,503);
+   assert.equal((await readiness.json()).providerReady,false);
+   await assert.rejects(api(path+'/generate-prompts',{method:'POST'}),status===503?/temporarily unavailable/:status===429?/quota/:status===200?/invalid response/:/rejected access/);
+   assert.match((await api(path)).error,status===503?/temporarily unavailable/:status===429?/quota/:status===200?/invalid response/:/rejected access/);
    failureStatus=0;
    await api(path+'/generate-prompts',{method:'POST'});
+   assert.equal((await api(path)).error,null, 'Successful recovery clears the saved failure');
+   assert.equal((await fetch(base+'/api/ready',{headers:{cookie}})).status,200);
    assert.equal((await api('/health')).providerReady,true);
    await api(path+'/run',{method:'POST'});
    const recovered=await waitFor(async()=>{const d=await api(path);if(d.stage==='failed')throw Error(d.error);return d.stage==='complete'&&d;});
    assert.equal(recovered.summary.imported,1);
    assert.equal(recovered.summary.qualified,1);
  }
- console.log('PASS: provider 503 retries are bounded, 401 fails immediately, health reports the failure, and prompt regeneration plus scoring recover without re-uploading.');
+ console.log('PASS: provider 503 retries are bounded, 401 and long-wait 429 return promptly, health reports the failure, and prompt regeneration plus scoring recover without re-uploading.');
  const recoveryCsv=header+Array.from({length:120},(_,i)=>'person@recovery'+i+'.example,June,Director,Recovery '+i+' Inc,recovery'+i+'.example').join('\n');
  await run('Restart recovery',recoveryCsv,{recover:true,expected:[120,120,0,0,0]});
  const n=Number(process.env.TEST_LOAD_ROWS||0);
