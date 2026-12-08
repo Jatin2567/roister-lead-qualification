@@ -41,7 +41,7 @@ These are real hosted API/model runs. The synthetic positive fixture establishes
 
 ## Current reliability and UI update
 
-The next release adds persistent prompt errors, direct recovery controls, /api/ready, separated Settings sections, keyboard focus management, responsive headings, truthful provider status, expiring success notices, and explicit result-loading failures with retry. Stale result requests are cancelled when the query changes.
+The deployed release adds persistent prompt errors, direct recovery controls, /api/ready, separated Settings sections, keyboard focus management, responsive headings, truthful provider status, expiring success notices, and explicit result-loading failures with retry. Stale result requests are cancelled when the query changes.
 
 Local verification for this update passed:
 
@@ -56,9 +56,31 @@ Public audit of e102269 (Render deploy dep-dcc4ac59fdbs739dcnu0, live 17:58:32 U
 
 The three-row public fixture initially received unusable generated prompts. The saved error and direct retry worked without re-uploading. Qualification then produced zero qualified leads instead of the expected two: the title audit said company segment and department were missing, although company fit had already passed. This audit is a failed semantic check, not a passing end-to-end result.
 
-A follow-up fix validates prompt field types and lengths inside the existing bounded retry loop. Generated prompts explicitly preserve listed primary/secondary roles and unknown buying signals. Title scoring now states that company checks have already passed and uses only title data. A controlled wrong-schema HTTP-200 response recovered automatically in the integration harness. Public end-to-end verification of this follow-up is pending publication.
+A follow-up fix validates prompt field types and lengths inside the existing bounded retry loop. Generated prompts explicitly preserve listed primary/secondary roles and unknown buying signals. Title scoring now states that company checks have already passed and uses only title data. A controlled wrong-schema HTTP-200 response recovered automatically in the integration harness. Public end-to-end verification of this follow-up passed on 8 December 2026, as recorded below.
 
-## Release verification steps
+## Final public verification: 0057e25
+
+- Verified application source: 0057e2515c8d3df255e7286dcd89793bc04324d3.
+- Render deploy: dep-dcc4grl9fdbs739e1cp0, live at 18:12:28 UTC (23:42:28 IST).
+- Campaign: "Final public verification - 0057e25", short ID DC283EE8, created at 23:43:27 IST.
+- Actual deployed model: Groq openai/gpt-oss-20b. The browser workspace used its saved personal provider; an independent anonymous /api/ready request verified the shared provider as well.
+- Generated prompts were inspected before processing. They retained primary/secondary titles and explicitly scoped title scoring to companies that had already passed company fit. No manual prompt edits were needed.
+
+| Synthetic record | Expected | Observed |
+| --- | --- | --- |
+| Chief Marketing Officer at a matching 75-person US market-research firm | Qualified | Qualified |
+| Sales Manager at the same firm | Qualified (secondary buyer) | Qualified |
+| VP of Strategy at the same firm | Qualified (secondary buyer) | Qualified |
+| Accountant at the same firm | Title no fit | Title no fit |
+| Chief Marketing Officer at a 10-person clothing retailer in India | Company no fit | Company no fit |
+
+The live summary reconciled: 5 imported, 5 after cleaning, 4 company fit, 3 title fit, 1 company no fit, 1 title no fit and 3 final qualified leads. Processing reached Completed. The downloaded CSV was parsed independently: it contained exactly jane@focusinsights.example, sam@focusinsights.example and pat@focusinsights.example. The names were Jane, Sam and Pat, and all three companies were cleaned to Focus Insights.
+
+The public UI audit confirmed a qualified-only filter with three rows, an empty search with zero matches, correct audit reasons for the secondary buyer, Settings section navigation, an empty stored-key input, and Escape dismissal. The 390 CSS-pixel viewport had no document horizontal overflow; the wide results table scrolled within its container. Provider status showed Connected and Verified, last checked at 23:44:52 IST. No browser console errors were captured in this verification session. Recent application logs showed normal startup without runtime errors.
+
+These hosted checks use real model calls and a small synthetic fixture. The supplied-file and 30,000-row checks remain controlled local integration runs, not large real-provider benchmark claims.
+
+## Repeatable release verification steps
 
 1. Record the exact source commit and Render deploy ID. Wait for that deploy to become live.
 2. Require HTTP 200 with db=true from /api/health. Require HTTP 200 and providerReady=true from /api/ready, using the workspace access-token header if protection is enabled.
